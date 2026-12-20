@@ -197,13 +197,17 @@
   </div>
 
   <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <span class="count" id="sessionLabel">Session: —</span>
+      <button type="button" class="btn ghost" id="btnNewRun" style="flex:0;min-width:88px">New run</button>
+    </div>
     <label>Record event</label>
     <div class="row">
       <button type="button" class="btn primary" id="btnHang">Hang</button>
       <button type="button" class="btn" id="btnCheck">Check</button>
       <button type="button" class="btn ok" id="btnDry">Dry</button>
     </div>
-    <p class="hint">Each tap fetches a fresh forecast and saves <b>all hourly rows for today + tomorrow</b> (about 05–21), plus place, fabric, and any fields you filled.</p>
+    <p class="hint"><b>Hang</b> &amp; <b>Dry</b> store full hourly forecast (today+tomorrow). <b>Check</b> stores a lean snapshot (current hour ±1) to keep files smaller. Each save includes a simple predicted dry-by for comparison later.</p>
     <div class="status" id="status">Set a place, then Hang when washing goes out.</div>
   </div>
 
@@ -223,7 +227,7 @@
     <p class="hint">Copy all → paste into email or a message. Data stays only on this phone until you export or clear it.</p>
   </div>
 
-  <footer>WashDry Logger · calibration only · not the main app · v1.2</footer>
+  <footer>WashDry Logger · calibration only · not the main app · v1.3</footer>
 
 <script>
 (function () {
@@ -239,8 +243,25 @@
     fabric: 'medium',
     more: false,
     records: [],
-    busy: false
+    busy: false,
+    sessionId: null
   };
+
+  function newSessionId() {
+    return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+  function ensureSession(eventName) {
+    // New session on Hang, or if none yet
+    if (eventName === 'hang' || !state.sessionId) {
+      state.sessionId = newSessionId();
+    }
+    return state.sessionId;
+  }
+  function updateSessionUI() {
+    const el = $('sessionLabel');
+    if (!el) return;
+    el.textContent = state.sessionId ? ('Session: ' + state.sessionId) : 'Session: — (starts on Hang)';
+  }
 
   function load() {
     try {
@@ -252,18 +273,19 @@
       if (s.place) state.place = s.place;
       if (s.fabric) state.fabric = s.fabric;
       if (s.more != null) state.more = !!s.more;
+      if (s.sessionId) state.sessionId = s.sessionId;
       if (Array.isArray(s.records)) state.records = s.records;
     } catch (e) {}
   }
   function saveMeta() {
     try {
-      const prev = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         lat: state.lat,
         lon: state.lon,
         place: state.place,
         fabric: state.fabric,
         more: state.more,
+        sessionId: state.sessionId,
         records: state.records
       }));
     } catch (e) {
@@ -309,7 +331,9 @@
       const t = (r.recordedAt || '').replace('T', ' ').slice(0, 16);
       const w = r.weights && r.weights.now_g != null ? ' · ' + r.weights.now_g + 'g' : '';
       const n = r.eventNote ? ' · “' + r.eventNote + '”' : '';
-      d.textContent = t + ' · ' + (r.event || '') + ' · ' + (r.fabric || '') + w + n + ' · ' + (r.place || '');
+      const pred = r.prediction && r.prediction.label ? ' · pred ' + r.prediction.label : '';
+      const sid = r.sessionId ? ' · ' + r.sessionId : '';
+      d.textContent = t + ' · ' + (r.event || '') + ' · ' + (r.fabric || '') + w + pred + n + sid;
       box.appendChild(d);
     });
   }
@@ -319,6 +343,121 @@
     if (v === '') return null;
     const n = parseFloat(v);
     return Number.isFinite(n) ? n : null;
+  }
+
+  function fabricWaterLoadG(dryG, wetG, fabric) {
+    if (dryG != null && wetG != null && wetG > dryG) return wetG - dryG;
+    // nominal loads when weights missing (grams water) — order-of-magnitude only
+    if (fabric === 'light') return 40;
+    if (fabric === 'heavy') return 120;
+    return 70;
+  }
+
+  function entryWet(e) {
+    if (!e) return true;
+    if (e.precip_mm != null && e.precip_mm >= 0.1) return true;
+    if (e.precip_prob_pct != null && e.precip_prob_pct >= 50) return true;
+    const c = e.weather_code || 0;
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 86) || (c >= 95 && c <= 99)) return true;
+    return false;
+  }
+
+  // Simplified drying rate (relative units / hour) — logger estimate for calibration compare, not identical to WashDry UI
+  function hourRate(e, yard) {
+    if (!e || entryWet(e)) return 0;
+    const rh = e.rh_pct != null ? e.rh_pct : 80;
+    const wind10 = e.wind_kmh_10m != null ? e.wind_kmh_10m : 0;
+    const wind = wind10 * 0.75; // rough 2 m height
+    const sw = e.shortwave_wm2 != null ? e.shortwave_wm2 : 0;
+    const temp = e.temp_c != null ? e.temp_c : 10;
+    const vpd = Math.max(0, (1 - rh / 100) * (1 + 0.04 * temp));
+    let r = 0.15 * vpd + 0.01 * wind + 0.0025 * sw;
+    r *= (1 + 0.15 * (yard || 0));
+    return Math.max(0, r);
+  }
+
+  function predictDryBy(forecast, fabric, weights, yard) {
+    const dryG = weights && weights.dry_g;
+    const wetG = weights && weights.wet_g;
+    const nowG = weights && weights.now_g;
+    let water;
+    if (nowG != null && dryG != null && nowG > dryG) water = nowG - dryG;
+    else water = fabricWaterLoadG(dryG, wetG, fabric);
+
+    const now = new Date();
+    let hour = now.getHours();
+    let dayKey = 'today';
+    let sum = 0;
+    let hoursUsed = 0;
+    let endHour = null;
+    let endDay = null;
+    const y = yard != null ? yard : 0;
+
+    function consider(dk, h) {
+      const e = forecast[dk] && forecast[dk][h];
+      if (!e) return false;
+      if (entryWet(e)) {
+        sum = 0;
+        hoursUsed = 0;
+        endHour = null;
+        endDay = null;
+        return false;
+      }
+      const rate = hourRate(e, y);
+      // scale rate so ~medium load dries in a few decent hours (calibration units)
+      const waterUnits = water / 25; // 25 g water ≈ 1 unit load
+      sum += rate;
+      hoursUsed += 1;
+      endHour = h;
+      endDay = dk;
+      return sum >= waterUnits;
+    }
+
+    for (let h = Math.max(HOUR_LO, hour); h <= HOUR_HI; h++) {
+      if (consider('today', h)) break;
+    }
+    if (sum < (water / 25)) {
+      for (let h = HOUR_LO; h <= HOUR_HI; h++) {
+        if (consider('tomorrow', h)) break;
+      }
+    }
+
+    const waterUnits = water / 25;
+    if (sum < waterUnits || endHour == null) {
+      return { label: 'slow', hoursUsed: hoursUsed || null, method: 'logger-v1', water_g: water };
+    }
+    if (hoursUsed <= 1) return { label: '½–1 h', hoursUsed, endHour, endDay, method: 'logger-v1', water_g: water };
+    if (hoursUsed === 2) return { label: '1–2 h', hoursUsed, endHour, endDay, method: 'logger-v1', water_g: water };
+    if (hoursUsed === 3) return { label: '2–3 h', hoursUsed, endHour, endDay, method: 'logger-v1', water_g: water };
+    if (hoursUsed === 4) return { label: '3–4 h', hoursUsed, endHour, endDay, method: 'logger-v1', water_g: water };
+    if (hoursUsed <= 6) return { label: '4–6 h', hoursUsed, endHour, endDay, method: 'logger-v1', water_g: water };
+    let label = String(Math.min(endHour + 1, HOUR_HI)).padStart(2, '0') + ':00';
+    if (endDay === 'tomorrow') label += ' tom';
+    return { label, hoursUsed, endHour, endDay, method: 'logger-v1', water_g: water };
+  }
+
+  function leanForecast(full) {
+    // Check events: current hour ±1 for today + tomorrow marker only
+    const nowH = new Date().getHours();
+    const keep = [nowH - 1, nowH, nowH + 1].filter(h => h >= HOUR_LO && h <= HOUR_HI);
+    function sliceDay(dayObj) {
+      const out = {};
+      keep.forEach(h => {
+        if (dayObj && dayObj[h]) out[h] = dayObj[h];
+      });
+      return out;
+    }
+    return {
+      source: full.source,
+      fetchedAt: full.fetchedAt,
+      timezone: full.timezone,
+      meta: full.meta,
+      hoursBand: full.hoursBand,
+      mode: 'lean',
+      leanHours: keep,
+      today: sliceDay(full.today),
+      tomorrow: sliceDay(full.tomorrow)
+    };
   }
 
   async function fetchForecast(lat, lon) {
@@ -374,6 +513,7 @@
         sunsetTom: daily.sunset && daily.sunset[1] ? daily.sunset[1] : null
       },
       hoursBand: [HOUR_LO, HOUR_HI],
+      mode: 'full',
       today: packDay(todayStr),
       tomorrow: packDay(tomStr)
     };
@@ -389,34 +529,43 @@
     setButtons(false);
     setStatus('Fetching forecast…');
     try {
-      const forecast = await fetchForecast(state.lat, state.lon);
+      const full = await fetchForecast(state.lat, state.lon);
+      const yard = state.more ? parseInt($('yard').value, 10) : 0;
+      const weights = {
+        dry_g: numOrNull('wDry'),
+        wet_g: numOrNull('wWet'),
+        now_g: numOrNull('wNow')
+      };
+      const prediction = predictDryBy(full, state.fabric, weights, yard);
+      // Hang & Dry: full day hours. Check: lean (±1 hour) to limit size over many runs.
+      const forecast = (eventName === 'check') ? leanForecast(full) : full;
+      const sid = ensureSession(eventName);
       const rec = {
         app: 'WashDry-Logger',
-        v: 1,
+        v: 2,
         event: eventName,
+        sessionId: sid,
         recordedAt: new Date().toISOString(),
         place: state.place || '',
         lat: state.lat,
         lon: state.lon,
         fabric: state.fabric,
-        weights: {
-          dry_g: numOrNull('wDry'),
-          wet_g: numOrNull('wWet'),
-          now_g: numOrNull('wNow')
-        },
+        weights: weights,
         site: {
-          yard: state.more ? parseInt($('yard').value, 10) : null,
+          yard: state.more ? yard : null,
           note: state.more ? ($('note').value.trim() || null) : null
         },
-        // Always available — timing corrections, forgotten button, etc.
         eventNote: ($('eventNote').value || '').trim() || null,
+        prediction: prediction,
         forecast: forecast
       };
       state.records.push(rec);
       saveMeta();
       updateList();
-      // Keep short note for multi-check runs; user can edit/clear anytime
-      setStatus(eventName.toUpperCase() + ' saved · ' + new Date().toLocaleString() + ' · hourly today+tomorrow stored');
+      updateSessionUI();
+      const predTxt = prediction && prediction.label ? ' · pred ' + prediction.label : '';
+      const modeTxt = forecast.mode === 'lean' ? ' · lean forecast' : ' · full forecast';
+      setStatus(eventName.toUpperCase() + ' saved' + predTxt + modeTxt + ' · ' + sid);
     } catch (e) {
       console.warn(e);
       setStatus('Could not fetch forecast. Check network and try again.', true);
@@ -588,6 +737,12 @@
     saveMeta();
   };
 
+  $('btnNewRun').onclick = () => {
+    state.sessionId = newSessionId();
+    saveMeta();
+    updateSessionUI();
+    setStatus('New session ' + state.sessionId + ' — press Hang when washing goes out.');
+  };
   $('btnHang').onclick = () => recordEvent('hang');
   $('btnCheck').onclick = () => recordEvent('check');
   $('btnDry').onclick = () => recordEvent('dry');
@@ -702,6 +857,7 @@
   updatePlaceUI();
   updateFabricUI();
   updateMoreUI();
+  updateSessionUI();
   updateList();
   if (state.lat == null) setStatus('Set a place, then Hang when washing goes out.');
   else setStatus('Ready — Hang / Check / Dry when you weigh or finish.');
