@@ -223,7 +223,7 @@
     <p class="hint">Copy all → paste into email or a message. Data stays only on this phone until you export or clear it.</p>
   </div>
 
-  <footer>WashDry Logger · calibration only · not the main app · v1.1</footer>
+  <footer>WashDry Logger · calibration only · not the main app · v1.2</footer>
 
 <script>
 (function () {
@@ -485,13 +485,83 @@
     setStatus('Download started.');
   }
 
-  // Geocoding (Open-Meteo free API)
+  // Geocoding: postcodes need Nominatim; Open-Meteo name search is weak for PE7 8BP etc.
+  function formatUkPostcode(t) {
+    const clean = String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (clean.length < 5) return clean;
+    return clean.slice(0, -3) + ' ' + clean.slice(-3);
+  }
+  function looksLikeUkPostcode(t) {
+    const c = String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return /^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(c);
+  }
+  function looksLikeUsZip(t) {
+    return /^\d{5}(-\d{4})?$/.test(String(t || '').trim());
+  }
+  async function nominatimJson(url) {
+    const res = await fetch(url, {
+      headers: { 'Accept': 'application/json', 'User-Agent': 'WashDryLogger/1.2 (calibration; local use)' }
+    });
+    if (!res.ok) throw new Error('nominatim ' + res.status);
+    return res.json();
+  }
+  function mapNominatim(rows) {
+    return (rows || []).slice(0, 6).map(r => ({
+      latitude: parseFloat(r.lat),
+      longitude: parseFloat(r.lon),
+      name: r.display_name || (r.lat + ', ' + r.lon)
+    })).filter(r => Number.isFinite(r.latitude) && Number.isFinite(r.longitude));
+  }
   async function lookupPlace(q) {
-    const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=6&language=en&format=json';
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('geocode failed');
-    const json = await res.json();
-    return json.results || [];
+    const raw = String(q || '').trim();
+    if (!raw) return [];
+
+    if (looksLikeUkPostcode(raw)) {
+      const pc = formatUkPostcode(raw);
+      try {
+        let url = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=gb&postalcode=' +
+          encodeURIComponent(pc.replace(/\s+/g, ''));
+        let rows = mapNominatim(await nominatimJson(url));
+        if (!rows.length) {
+          url = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=gb&q=' +
+            encodeURIComponent(pc);
+          rows = mapNominatim(await nominatimJson(url));
+        }
+        if (rows.length) return rows;
+      } catch (e) { console.warn(e); }
+    }
+
+    if (looksLikeUsZip(raw)) {
+      try {
+        const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=us&postalcode=' +
+          encodeURIComponent(raw.slice(0, 5));
+        const rows = mapNominatim(await nominatimJson(url));
+        if (rows.length) return rows;
+      } catch (e) { console.warn(e); }
+    }
+
+    try {
+      const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(raw) +
+        '&count=6&language=en&format=json';
+      const res = await fetch(url);
+      if (res.ok) {
+        const json = await res.json();
+        const rows = (json.results || []).map(r => ({
+          latitude: r.latitude,
+          longitude: r.longitude,
+          name: [r.name, r.admin1, r.country].filter(Boolean).join(', ')
+        }));
+        if (rows.length) return rows;
+      }
+    } catch (e) { console.warn(e); }
+
+    try {
+      const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=6&q=' + encodeURIComponent(raw);
+      return mapNominatim(await nominatimJson(url));
+    } catch (e) {
+      console.warn(e);
+      return [];
+    }
   }
 
   function parseLatLon(q) {
@@ -561,9 +631,12 @@
     $('searchBox').classList.add('hidden');
     $('searchResults').innerHTML = '';
   };
-  $('btnLookup').onclick = async () => {
+  async function runLookup() {
     const q = $('placeInput').value.trim();
-    if (!q) return;
+    if (!q) {
+      setStatus('Type a postcode, city, or lat,lon.', true);
+      return;
+    }
     const ll = parseLatLon(q);
     if (ll) {
       state.lat = ll.lat; state.lon = ll.lon; state.place = ll.name;
@@ -578,12 +651,24 @@
       const box = $('searchResults');
       box.innerHTML = '';
       if (!results.length) {
-        setStatus('No places found.', true);
+        setStatus('No places found. Try full postcode (e.g. PE7 8BP), city, or lat,lon.', true);
+        return;
+      }
+      // Single clear hit — take it
+      if (results.length === 1) {
+        const r = results[0];
+        state.lat = r.latitude;
+        state.lon = r.longitude;
+        state.place = r.name || (r.latitude + ', ' + r.longitude);
+        updatePlaceUI();
+        saveMeta();
+        $('searchBox').classList.add('hidden');
+        setStatus('Place set.');
         return;
       }
       results.forEach(r => {
         const d = document.createElement('div');
-        const name = [r.name, r.admin1, r.country].filter(Boolean).join(', ');
+        const name = r.name || [r.latitude, r.longitude].join(', ');
         d.textContent = name;
         d.style.cursor = 'pointer';
         d.onclick = () => {
@@ -600,9 +685,17 @@
       });
       setStatus('Pick a result.');
     } catch (e) {
-      setStatus('Lookup failed.', true);
+      console.warn(e);
+      setStatus('Lookup failed — check network, or use GPS / lat,lon.', true);
     }
-  };
+  }
+  $('btnLookup').onclick = () => runLookup();
+  $('placeInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runLookup();
+    }
+  });
 
   // boot
   load();
