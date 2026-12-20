@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#e3f2fd">
+<meta name="application-name" content="WashDry Logger">
+<title>WashDry Logger</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --card: #fff;
+    --text: #111;
+    --muted: #666;
+    --border: #ddd;
+    --sel: #1976d2;
+    --ok: #2e7d32;
+    --warn: #e65100;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.35;
+    max-width: 480px;
+    margin: 0 auto;
+    min-height: 100dvh;
+    padding: 12px 12px 28px;
+  }
+  h1 { font-size: 18px; font-weight: 800; margin-bottom: 2px; }
+  .sub { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  .row:last-child { margin-bottom: 0; }
+  label { font-size: 12px; font-weight: 700; color: var(--muted); display: block; margin-bottom: 4px; }
+  input[type="text"], input[type="number"], select, textarea {
+    width: 100%;
+    height: 40px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0 10px;
+    font-size: 15px;
+    background: #fff;
+  }
+  textarea { height: 64px; padding: 8px 10px; resize: vertical; }
+  .btn {
+    flex: 1;
+    min-height: 44px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #f5f5f5;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0 10px;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn.primary { background: var(--sel); color: #fff; border-color: var(--sel); }
+  .btn.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+  .btn.warn { background: var(--warn); color: #fff; border-color: var(--warn); }
+  .btn.ghost { background: #fff; }
+  .btn.active { background: var(--sel); color: #fff; border-color: var(--sel); }
+  .btn:disabled { opacity: 0.45; }
+  .seg { display: flex; gap: 6px; }
+  .seg .btn { flex: 1; }
+  .status {
+    font-size: 12px;
+    color: var(--muted);
+    min-height: 34px;
+    line-height: 1.3;
+  }
+  .status.ok { color: var(--ok); font-weight: 600; }
+  .status.err { color: #c62828; font-weight: 600; }
+  .place {
+    font-weight: 700;
+    font-size: 14px;
+    padding: 8px 10px;
+    border: 2px solid var(--sel);
+    border-radius: 10px;
+    background: #e3f2fd;
+    text-align: center;
+  }
+  .hidden { display: none !important; }
+  .count { font-size: 12px; color: var(--muted); }
+  .list {
+    max-height: 180px;
+    overflow: auto;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .list div {
+    padding: 6px 0;
+    border-bottom: 1px solid #eee;
+  }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.35; }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  footer {
+    margin-top: 14px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+  <h1>WashDry Logger</h1>
+  <p class="sub">Calibration snapshots — hang, weigh, dry. Forecast stored automatically.</p>
+
+  <div class="card">
+    <div class="place" id="placeLabel">No place set</div>
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="btn" id="btnGps">Use GPS</button>
+      <button type="button" class="btn" id="btnSearch">Set place</button>
+    </div>
+    <div id="searchBox" class="hidden" style="margin-top:8px">
+      <input type="text" id="placeInput" placeholder="Postcode, city, or lat,lon" autocomplete="off">
+      <div class="row" style="margin-top:6px">
+        <button type="button" class="btn primary" id="btnLookup">Lookup</button>
+        <button type="button" class="btn ghost" id="btnSearchCancel">Cancel</button>
+      </div>
+      <div id="searchResults" class="list"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Fabric</label>
+    <div class="seg" id="fabricSeg">
+      <button type="button" class="btn" data-fabric="light">Light</button>
+      <button type="button" class="btn active" data-fabric="medium">Medium</button>
+      <button type="button" class="btn" data-fabric="heavy">Heavy</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toggle-row">
+      <span class="switch">More fields (weights &amp; site)</span>
+      <button type="button" class="btn ghost" id="btnMore" style="flex:0;min-width:72px">Off</button>
+    </div>
+    <div id="moreFields" class="hidden" style="margin-top:10px">
+      <div class="row">
+        <div style="flex:1">
+          <label>Dry g</label>
+          <input type="number" id="wDry" inputmode="decimal" step="any" placeholder="optional">
+        </div>
+        <div style="flex:1">
+          <label>Wet g</label>
+          <input type="number" id="wWet" inputmode="decimal" step="any" placeholder="optional">
+        </div>
+        <div style="flex:1">
+          <label>Now g</label>
+          <input type="number" id="wNow" inputmode="decimal" step="any" placeholder="optional">
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div style="flex:1">
+          <label>Yard (−1 / 0 / +1)</label>
+          <select id="yard">
+            <option value="-1">−1 sheltered</option>
+            <option value="0" selected>0 normal</option>
+            <option value="1">+1 open</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-top:8px">
+        <label>Note</label>
+        <textarea id="note" placeholder="optional — e.g. shaded wall, started damp"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Short note <span style="font-weight:500;color:var(--muted)">(optional)</span></label>
+    <input type="text" id="eventNote" maxlength="160" placeholder="e.g. actually dry ~30 min earlier" autocomplete="off">
+    <p class="hint">Use for corrections you’ll fix later in analysis — forgotten taps, approximate times, odd conditions.</p>
+  </div>
+
+  <div class="card">
+    <label>Record event</label>
+    <div class="row">
+      <button type="button" class="btn primary" id="btnHang">Hang</button>
+      <button type="button" class="btn" id="btnCheck">Check</button>
+      <button type="button" class="btn ok" id="btnDry">Dry</button>
+    </div>
+    <p class="hint">Each tap fetches a fresh forecast and saves <b>all hourly rows for today + tomorrow</b> (about 05–21), plus place, fabric, and any fields you filled.</p>
+    <div class="status" id="status">Set a place, then Hang when washing goes out.</div>
+  </div>
+
+  <div class="card">
+    <div class="toggle-row">
+      <span class="count" id="recCount">0 records on this device</span>
+      <button type="button" class="btn ghost" id="btnRefreshList" style="flex:0;min-width:72px">Refresh</button>
+    </div>
+    <div class="list" id="recList"></div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="btn primary" id="btnCopy">Copy all</button>
+      <button type="button" class="btn" id="btnDownload">Download</button>
+    </div>
+    <div class="row">
+      <button type="button" class="btn warn" id="btnClear">Clear all</button>
+    </div>
+    <p class="hint">Copy all → paste into email or a message. Data stays only on this phone until you export or clear it.</p>
+  </div>
+
+  <footer>WashDry Logger · calibration only · not the main app · v1.1</footer>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'washdry_logger_v1';
+  const HOUR_LO = 5;
+  const HOUR_HI = 21;
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    lat: null,
+    lon: null,
+    place: '',
+    fabric: 'medium',
+    more: false,
+    records: [],
+    busy: false
+  };
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.lat != null) state.lat = +s.lat;
+      if (s.lon != null) state.lon = +s.lon;
+      if (s.place) state.place = s.place;
+      if (s.fabric) state.fabric = s.fabric;
+      if (s.more != null) state.more = !!s.more;
+      if (Array.isArray(s.records)) state.records = s.records;
+    } catch (e) {}
+  }
+  function saveMeta() {
+    try {
+      const prev = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        lat: state.lat,
+        lon: state.lon,
+        place: state.place,
+        fabric: state.fabric,
+        more: state.more,
+        records: state.records
+      }));
+    } catch (e) {
+      setStatus('Could not save on this device.', true);
+    }
+  }
+
+  function setStatus(msg, err) {
+    const el = $('status');
+    el.textContent = msg || '';
+    el.className = 'status' + (err ? ' err' : (msg && /saved|copied|download/i.test(msg) ? ' ok' : ''));
+  }
+
+  function updatePlaceUI() {
+    $('placeLabel').textContent = state.place
+      ? state.place
+      : (state.lat != null ? state.lat.toFixed(4) + ', ' + state.lon.toFixed(4) : 'No place set');
+  }
+
+  function updateFabricUI() {
+    document.querySelectorAll('#fabricSeg [data-fabric]').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-fabric') === state.fabric);
+    });
+  }
+
+  function updateMoreUI() {
+    $('moreFields').classList.toggle('hidden', !state.more);
+    $('btnMore').textContent = state.more ? 'On' : 'Off';
+    $('btnMore').classList.toggle('active', state.more);
+  }
+
+  function updateList() {
+    $('recCount').textContent = state.records.length + ' record' + (state.records.length === 1 ? '' : 's') + ' on this device';
+    const box = $('recList');
+    box.innerHTML = '';
+    const show = state.records.slice(-12).reverse();
+    if (!show.length) {
+      box.innerHTML = '<div>No records yet.</div>';
+      return;
+    }
+    show.forEach(r => {
+      const d = document.createElement('div');
+      const t = (r.recordedAt || '').replace('T', ' ').slice(0, 16);
+      const w = r.weights && r.weights.now_g != null ? ' · ' + r.weights.now_g + 'g' : '';
+      const n = r.eventNote ? ' · “' + r.eventNote + '”' : '';
+      d.textContent = t + ' · ' + (r.event || '') + ' · ' + (r.fabric || '') + w + n + ' · ' + (r.place || '');
+      box.appendChild(d);
+    });
+  }
+
+  function numOrNull(id) {
+    const v = $(id).value.trim();
+    if (v === '') return null;
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  async function fetchForecast(lat, lon) {
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(lat) +
+      '&longitude=' + encodeURIComponent(lon) +
+      '&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_gusts_10m,shortwave_radiation' +
+      '&daily=sunrise,sunset&timezone=auto&forecast_days=2';
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Forecast HTTP ' + res.status);
+    const json = await res.json();
+    const h = json.hourly || {};
+    const times = h.time || [];
+    const pad = n => String(n).padStart(2, '0');
+    const localDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    const now = new Date();
+    const todayStr = localDate(now);
+    const tom = new Date(now); tom.setDate(tom.getDate() + 1);
+    const tomStr = localDate(tom);
+
+    function packDay(dayStr) {
+      const hours = {};
+      times.forEach((t, i) => {
+        if (!t || t.slice(0, 10) !== dayStr) return;
+        const hour = parseInt(t.slice(11, 13), 10);
+        if (hour < HOUR_LO || hour > HOUR_HI) return;
+        const wind10 = h.wind_speed_10m ? h.wind_speed_10m[i] : null;
+        const gust10 = h.wind_gusts_10m ? h.wind_gusts_10m[i] : null;
+        hours[hour] = {
+          time: t,
+          temp_c: h.temperature_2m ? h.temperature_2m[i] : null,
+          rh_pct: h.relative_humidity_2m ? h.relative_humidity_2m[i] : null,
+          precip_prob_pct: h.precipitation_probability ? h.precipitation_probability[i] : null,
+          precip_mm: h.precipitation ? h.precipitation[i] : null,
+          weather_code: h.weather_code ? h.weather_code[i] : null,
+          cloud_pct: h.cloud_cover ? h.cloud_cover[i] : null,
+          wind_kmh_10m: wind10,
+          gust_kmh_10m: gust10,
+          shortwave_wm2: h.shortwave_radiation ? h.shortwave_radiation[i] : null
+        };
+      });
+      return hours;
+    }
+
+    const daily = json.daily || {};
+    return {
+      source: 'open-meteo',
+      fetchedAt: new Date().toISOString(),
+      timezone: json.timezone || null,
+      meta: {
+        sunriseToday: daily.sunrise ? daily.sunrise[0] : null,
+        sunsetToday: daily.sunset ? daily.sunset[0] : null,
+        sunriseTom: daily.sunrise && daily.sunrise[1] ? daily.sunrise[1] : null,
+        sunsetTom: daily.sunset && daily.sunset[1] ? daily.sunset[1] : null
+      },
+      hoursBand: [HOUR_LO, HOUR_HI],
+      today: packDay(todayStr),
+      tomorrow: packDay(tomStr)
+    };
+  }
+
+  async function recordEvent(eventName) {
+    if (state.busy) return;
+    if (state.lat == null || state.lon == null) {
+      setStatus('Set a place first (GPS or Lookup).', true);
+      return;
+    }
+    state.busy = true;
+    setButtons(false);
+    setStatus('Fetching forecast…');
+    try {
+      const forecast = await fetchForecast(state.lat, state.lon);
+      const rec = {
+        app: 'WashDry-Logger',
+        v: 1,
+        event: eventName,
+        recordedAt: new Date().toISOString(),
+        place: state.place || '',
+        lat: state.lat,
+        lon: state.lon,
+        fabric: state.fabric,
+        weights: {
+          dry_g: numOrNull('wDry'),
+          wet_g: numOrNull('wWet'),
+          now_g: numOrNull('wNow')
+        },
+        site: {
+          yard: state.more ? parseInt($('yard').value, 10) : null,
+          note: state.more ? ($('note').value.trim() || null) : null
+        },
+        // Always available — timing corrections, forgotten button, etc.
+        eventNote: ($('eventNote').value || '').trim() || null,
+        forecast: forecast
+      };
+      state.records.push(rec);
+      saveMeta();
+      updateList();
+      // Keep short note for multi-check runs; user can edit/clear anytime
+      setStatus(eventName.toUpperCase() + ' saved · ' + new Date().toLocaleString() + ' · hourly today+tomorrow stored');
+    } catch (e) {
+      console.warn(e);
+      setStatus('Could not fetch forecast. Check network and try again.', true);
+    } finally {
+      state.busy = false;
+      setButtons(true);
+    }
+  }
+
+  function setButtons(on) {
+    ['btnHang', 'btnCheck', 'btnDry', 'btnGps', 'btnLookup'].forEach(id => {
+      const el = $(id);
+      if (el) el.disabled = !on;
+    });
+  }
+
+  function exportText() {
+    return JSON.stringify({
+      app: 'WashDry-Logger',
+      v: 1,
+      exportedAt: new Date().toISOString(),
+      place: state.place,
+      lat: state.lat,
+      lon: state.lon,
+      records: state.records
+    }, null, 2);
+  }
+
+  async function copyAll() {
+    if (!state.records.length) {
+      setStatus('Nothing to copy yet.', true);
+      return;
+    }
+    const text = exportText();
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setStatus('Copied ' + state.records.length + ' record(s). Paste into email or a message.');
+    } catch (e) {
+      setStatus('Copy failed — try Download instead.', true);
+    }
+  }
+
+  function downloadAll() {
+    if (!state.records.length) {
+      setStatus('Nothing to download yet.', true);
+      return;
+    }
+    const text = exportText();
+    const blob = new Blob([text], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'washdry-logger-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    setStatus('Download started.');
+  }
+
+  // Geocoding (Open-Meteo free API)
+  async function lookupPlace(q) {
+    const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=6&language=en&format=json';
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('geocode failed');
+    const json = await res.json();
+    return json.results || [];
+  }
+
+  function parseLatLon(q) {
+    const m = q.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (!m) return null;
+    const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat, lon, name: lat.toFixed(4) + ', ' + lon.toFixed(4) };
+  }
+
+  // UI wiring
+  document.querySelectorAll('#fabricSeg [data-fabric]').forEach(b => {
+    b.onclick = () => {
+      state.fabric = b.getAttribute('data-fabric');
+      updateFabricUI();
+      saveMeta();
+    };
+  });
+
+  $('btnMore').onclick = () => {
+    state.more = !state.more;
+    updateMoreUI();
+    saveMeta();
+  };
+
+  $('btnHang').onclick = () => recordEvent('hang');
+  $('btnCheck').onclick = () => recordEvent('check');
+  $('btnDry').onclick = () => recordEvent('dry');
+  $('btnCopy').onclick = () => copyAll();
+  $('btnDownload').onclick = () => downloadAll();
+  $('btnRefreshList').onclick = () => updateList();
+  $('btnClear').onclick = () => {
+    if (!state.records.length) return;
+    if (!confirm('Clear all records on this device?')) return;
+    state.records = [];
+    saveMeta();
+    updateList();
+    setStatus('All records cleared on this device.');
+  };
+
+  $('btnGps').onclick = () => {
+    if (!navigator.geolocation) {
+      setStatus('GPS not available — use Set place.', true);
+      return;
+    }
+    setStatus('Getting GPS…');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        state.lat = pos.coords.latitude;
+        state.lon = pos.coords.longitude;
+        state.place = 'GPS ' + state.lat.toFixed(4) + ', ' + state.lon.toFixed(4);
+        updatePlaceUI();
+        saveMeta();
+        setStatus('GPS set.');
+      },
+      () => setStatus('GPS denied or unavailable — type a place.', true),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  };
+
+  $('btnSearch').onclick = () => {
+    $('searchBox').classList.remove('hidden');
+    $('placeInput').focus();
+  };
+  $('btnSearchCancel').onclick = () => {
+    $('searchBox').classList.add('hidden');
+    $('searchResults').innerHTML = '';
+  };
+  $('btnLookup').onclick = async () => {
+    const q = $('placeInput').value.trim();
+    if (!q) return;
+    const ll = parseLatLon(q);
+    if (ll) {
+      state.lat = ll.lat; state.lon = ll.lon; state.place = ll.name;
+      updatePlaceUI(); saveMeta();
+      $('searchBox').classList.add('hidden');
+      setStatus('Place set from coordinates.');
+      return;
+    }
+    setStatus('Looking up…');
+    try {
+      const results = await lookupPlace(q);
+      const box = $('searchResults');
+      box.innerHTML = '';
+      if (!results.length) {
+        setStatus('No places found.', true);
+        return;
+      }
+      results.forEach(r => {
+        const d = document.createElement('div');
+        const name = [r.name, r.admin1, r.country].filter(Boolean).join(', ');
+        d.textContent = name;
+        d.style.cursor = 'pointer';
+        d.onclick = () => {
+          state.lat = r.latitude;
+          state.lon = r.longitude;
+          state.place = name;
+          updatePlaceUI();
+          saveMeta();
+          $('searchBox').classList.add('hidden');
+          box.innerHTML = '';
+          setStatus('Place set.');
+        };
+        box.appendChild(d);
+      });
+      setStatus('Pick a result.');
+    } catch (e) {
+      setStatus('Lookup failed.', true);
+    }
+  };
+
+  // boot
+  load();
+  updatePlaceUI();
+  updateFabricUI();
+  updateMoreUI();
+  updateList();
+  if (state.lat == null) setStatus('Set a place, then Hang when washing goes out.');
+  else setStatus('Ready — Hang / Check / Dry when you weigh or finish.');
+})();
+</script>
+</body>
+</html>
